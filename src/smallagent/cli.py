@@ -84,6 +84,12 @@ def cmd_run(args: argparse.Namespace) -> int:
 
     if result["degraded"]:
         print("[警告] 规划阶段降级为单任务，原因见 plan.degraded_reason", file=sys.stderr)
+    if result.get("unverified"):
+        print(
+            f"[注意] {result['unverified']} 个子任务没有落到具体工具上，"
+            "只是模型说它做了 —— 结果未经验证，请自行确认产物。",
+            file=sys.stderr,
+        )
     print(result["final_result"] or "(没有产出)")
     print(
         f"\n成功: {result['success']} | 子任务: {len(result['subtask_results'])} "

@@ -112,6 +112,7 @@ class AGIAgent:
         tools_cfg = ((self.config.get("tools") or {}).get("file_system")) or {}
         self.tool_registry = create_default_registry(
             allowed_paths=tools_cfg.get("allowed_paths") or ["./workspace"],
+            read_only_paths=tools_cfg.get("read_only_paths") or [],
             root=self.root,
             retriever=self.retriever,
         )
@@ -197,20 +198,27 @@ class AGIAgent:
             joined = "\n".join(entry.get("content", "")[:100] for entry in experiences)
             self.context.add_turn("system", f"相关历史经验:\n{joined}")
 
-        # 3) 规划
-        plan = self.planner.decompose(task, self.context)
+        # 3) 规划（把工具签名告诉规划器，否则它会选对工具但填不出参数）
+        plan = self.planner.decompose(
+            task, self.context, tools=self.tool_registry.list_tools()
+        )
         self.context.set_task(plan.get("task_id", "unknown"), task)
 
         # 4) 执行
         subtask_results: List[Dict[str, Any]] = []
         by_id = {item["id"]: item for item in plan.get("subtasks", [])}
+        last_result: Any = None
         for subtask_id in plan.get("execution_order", []):
             subtask = by_id.get(subtask_id)
             if not subtask:
                 continue
             result = self.executor.execute_with_retry(
-                subtask, context_str=self.context.get_context_string()
+                subtask,
+                context_str=self.context.get_context_string(),
+                previous_result=last_result,
             )
+            if result.get("success"):
+                last_result = result.get("result")
             subtask_results.append(result)
             self.context.add_turn(
                 "assistant", f"执行 {subtask_id}: {result.get('result') or result.get('error')}"
@@ -236,6 +244,12 @@ class AGIAgent:
                 subtask_results=subtask_results,
             )
 
+        unverified = [
+            item
+            for item in subtask_results
+            if item.get("success") and not item.get("verified", False)
+        ]
+
         return {
             "task": task,
             "plan": plan,
@@ -243,6 +257,7 @@ class AGIAgent:
             "subtask_results": subtask_results,
             "final_result": final_result,
             "success": success,
+            "unverified": len(unverified),
             "reflection": reflection,
         }
 

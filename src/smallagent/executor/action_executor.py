@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from ..logging import get_logger
+from ..prompting import render
 
 logger = get_logger(__name__)
 
@@ -55,11 +56,16 @@ class ActionExecutor:
             return dict(DEFAULT_PROMPT)
         return {**DEFAULT_PROMPT, **{k: v for k, v in data.items() if isinstance(v, str)}}
 
-    def execute(self, subtask: Dict[str, Any], context_str: str = "") -> Dict[str, Any]:
+    def execute(
+        self,
+        subtask: Dict[str, Any],
+        context_str: str = "",
+        previous_result: Any = None,
+    ) -> Dict[str, Any]:
         task_id = subtask.get("id", "unknown")
         description = subtask.get("description", "")
         tool_name = subtask.get("tool", "default")
-        parameters = subtask.get("parameters") or {}
+        parameters = self._fill_previous(subtask.get("parameters") or {}, previous_result)
 
         logger.info(f"执行子任务 [{task_id}] {description[:60]}")
 
@@ -72,6 +78,7 @@ class ActionExecutor:
                     "success": True,
                     "result": output,
                     "method": "direct",
+                    "verified": True,
                 }
             except Exception as exc:  # noqa: BLE001
                 logger.error(f"子任务 [{task_id}] 工具调用失败：{exc}")
@@ -81,6 +88,7 @@ class ActionExecutor:
                     "error": str(exc),
                     "result": None,
                     "method": "direct",
+                    "verified": False,
                 }
 
         # 路径 2：让模型决定怎么做
@@ -91,6 +99,7 @@ class ActionExecutor:
                 "success": True,
                 "result": output,
                 "method": "llm",
+                "verified": False,
             }
         except Exception as exc:  # noqa: BLE001
             logger.error(f"子任务 [{task_id}] 模型执行失败：{exc}")
@@ -100,7 +109,25 @@ class ActionExecutor:
                 "error": str(exc),
                 "result": None,
                 "method": "llm",
+                "verified": False,
             }
+
+    @staticmethod
+    def _fill_previous(parameters: Dict[str, Any], previous_result: Any) -> Dict[str, Any]:
+        """把参数里的 ``{{previous}}`` 换成上一个子任务的结果。
+
+        这是个**显式约定**：规划阶段不知道上一步会产出什么，所以让模型把这个
+        占位符写进参数里，执行时再替换。比"让模型猜上一步结果"可靠得多。
+        """
+        if previous_result is None:
+            return parameters
+        text = str(previous_result)
+        return {
+            key: value.replace("{{previous}}", text)
+            if isinstance(value, str) and "{{previous}}" in value
+            else value
+            for key, value in parameters.items()
+        }
 
     def _llm_execute(
         self,
@@ -109,7 +136,8 @@ class ActionExecutor:
         parameters: Dict[str, Any],
         context_str: str,
     ) -> str:
-        user_prompt = self.prompt["user"].format(
+        user_prompt = render(
+            self.prompt["user"],
             description=description,
             tool=tool_name,
             parameters=json.dumps(parameters, ensure_ascii=False),
@@ -129,13 +157,14 @@ class ActionExecutor:
         subtask: Dict[str, Any],
         context_str: str = "",
         max_retries: Optional[int] = None,
+        previous_result: Any = None,
     ) -> Dict[str, Any]:
         """失败重试，返回结果里带 ``attempts``。"""
         limit = self.max_retries if max_retries is None else max_retries
         attempts: List[Dict[str, Any]] = []
 
         for attempt in range(limit + 1):
-            result = self.execute(subtask, context_str)
+            result = self.execute(subtask, context_str, previous_result)
             if result.get("success"):
                 result["attempts"] = attempt + 1
                 result["attempt_log"] = attempts
@@ -154,6 +183,7 @@ class ActionExecutor:
             "error": f"重试 {limit} 次后仍失败：{last_error}",
             "result": None,
             "method": "retry",
+            "verified": False,
             "attempts": len(attempts),
             "attempt_log": attempts,
         }

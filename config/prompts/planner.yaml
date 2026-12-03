@@ -9,6 +9,14 @@ system: |
   3. 考虑任务之间的依赖关系
   4. 为可能的失败准备备选方案
   5. 子任务数量不超过 {max_subtasks} 个
+  6. tool 字段只能从这些工具里选，参数名后面带 ? 的是可选参数：
+  {tools}
+  7. 选中工具后，parameters 必须按签名填成对象，例如
+     {"path": "workspace/note.md", "content": "正文"}；
+     留空会导致工具调用失败
+  8. 只有当没有任何工具合适时，tool 才写 "default"，这时 parameters 留空
+  9. 如果某个参数要用「上一个子任务的结果」，把值写成 "{{previous}}"，
+     例如 {"path": "workspace/summary.md", "content": "{{previous}}"}
 
 user: |
   请将以下任务分解为子任务：
@@ -27,10 +35,13 @@ user: |
         "id": "子任务ID",
         "description": "子任务描述",
         "tool": "所需工具名称",
-        "parameters": {},
+        "parameters": {"path": "workspace/note.md", "content": "要写入的正文"},
         "depends_on": ["依赖的子任务ID列表"],
         "expected_output": "预期输出描述"
       }
     ],
     "execution_order": ["按执行顺序排列的子任务ID"]
   }
+
+  注意：上面的 parameters 只是示例，必须换成你这个子任务真正需要的参数；
+  只有 tool 是 "default" 时 parameters 才留空。

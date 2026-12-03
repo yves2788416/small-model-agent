@@ -71,9 +71,12 @@ executor:
 
 tools:
   file_system:
-    # 沙箱：read_file / write_file / list_dir 只能碰这些目录
+    # 沙箱：可读可写的目录
     allowed_paths:
       - ./workspace
+    # 只读目录：资料放这里，Agent 读得到但改不了
+    read_only_paths:
+      - ./knowledge_base
 
   code_execution:
     # 还没实现，所以这里是 false —— 不想在配置里假装支持

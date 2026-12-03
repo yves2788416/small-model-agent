@@ -2,10 +2,14 @@
 
 这里有两件在"玩具项目"里经常被忽略、但在真实场景里必须做的事：
 
-1. **文件沙箱**。``read_file`` / ``write_file`` 只能碰配置里 ``tools.file_system.allowed_paths``
-   允许的目录，路径一律先 ``resolve()`` 再判断，防止 ``../../`` 和符号链接跳出沙箱。
-2. **工具不许是假的**。``search_knowledge`` 直接接到真正的检索器上；
-   检索器没配置时它抛错，而不是返回一句"检索结果: 关于 xxx 的知识"糊弄过去。
+1. **文件沙箱，且读写权限分开。**
+   配置里 ``allowed_paths`` 是可读可写目录，``read_only_paths`` 只读。
+   相对路径一律相对**项目根目录**解析（不是相对沙箱目录，否则 ``workspace/a.md``
+   会被拼成 ``workspace/workspace/a.md``），解析成绝对路径后再判断是否越界，
+   所以 ``../`` 和符号链接都跳不出去。
+2. **工具不许是假的。**
+   ``search_knowledge`` 直接接到真正的检索器上；检索器没配置时它抛错，
+   而不是返回一句"检索结果: 关于 xxx 的知识"糊弄过去。
 """
 
 from __future__ import annotations
@@ -81,13 +85,22 @@ class ToolRegistry:
         return len(self._tools)
 
 
-def resolve_in_sandbox(path: str, roots: List[Path]) -> Path:
-    """把用户给的路径解析到沙箱内；越界就抛 :class:`ToolError`。"""
+def resolve_in_sandbox(
+    path: str,
+    roots: List[Path],
+    base: Optional[Path] = None,
+) -> Path:
+    """把用户给的路径解析成绝对路径，并确认它落在 ``roots`` 之内。
+
+    相对路径相对 ``base``（项目根）解析，不是相对沙箱目录 —— 这条很容易写错，
+    写错的症状是 ``workspace/a.md`` 变成 ``workspace/workspace/a.md``。
+    """
     if not roots:
         raise ToolError("没有配置任何允许目录，拒绝文件访问")
 
+    anchor = (base or Path.cwd()).resolve()
     raw = Path(path).expanduser()
-    candidate = raw if raw.is_absolute() else roots[0] / raw
+    candidate = raw if raw.is_absolute() else anchor / raw
     try:
         resolved = candidate.resolve()
     except OSError as exc:
@@ -96,7 +109,7 @@ def resolve_in_sandbox(path: str, roots: List[Path]) -> Path:
     for root in roots:
         if resolved == root or root in resolved.parents:
             return resolved
-    allowed = ", ".join(str(r) for r in roots)
+    allowed = ", ".join(str(root) for root in roots)
     raise ToolError(f"路径越界：{path} 不在允许目录（{allowed}）内")
 
 
@@ -112,35 +125,41 @@ def _schema(**properties: str) -> Dict[str, Any]:
     }
 
 
+def _to_roots(base: Path, values: Optional[List[str]]) -> List[Path]:
+    roots: List[Path] = []
+    for item in values or []:
+        path = Path(item).expanduser()
+        roots.append((path if path.is_absolute() else base / path).resolve())
+    return roots
+
+
 def create_default_registry(
     allowed_paths: Optional[List[str]] = None,
+    read_only_paths: Optional[List[str]] = None,
     root: Optional[Path] = None,
     retriever: Any = None,
 ) -> ToolRegistry:
     """创建默认工具集。"""
-    root = Path(root or Path.cwd()).resolve()
-    allowed_paths = allowed_paths or ["./workspace"]
-    roots: List[Path] = []
-    for item in allowed_paths:
-        path = Path(item).expanduser()
-        roots.append((path if path.is_absolute() else root / path).resolve())
+    base = Path(root or Path.cwd()).resolve()
+    write_roots = _to_roots(base, allowed_paths or ["./workspace"])
+    read_roots = write_roots + _to_roots(base, read_only_paths)
 
     registry = ToolRegistry()
 
     def read_file(path: str) -> str:
-        target = resolve_in_sandbox(path, roots)
+        target = resolve_in_sandbox(path, read_roots, base)
         if not target.is_file():
             raise ToolError(f"不是文件或不存在: {path}")
         return target.read_text(encoding="utf-8", errors="replace")
 
     def write_file(path: str, content: str) -> str:
-        target = resolve_in_sandbox(path, roots)
+        target = resolve_in_sandbox(path, write_roots, base)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
         return f"已写入 {target}"
 
     def list_dir(path: str = ".") -> str:
-        target = resolve_in_sandbox(path, roots)
+        target = resolve_in_sandbox(path, read_roots, base)
         if not target.is_dir():
             raise ToolError(f"不是目录: {path}")
         entries = sorted(p.name + ("/" if p.is_dir() else "") for p in target.iterdir())
@@ -148,7 +167,7 @@ def create_default_registry(
 
     def search_knowledge(query: str) -> str:
         if retriever is None:
-            raise ToolError("知识库未初始化：请先运行 scripts/build_index.py 构建索引")
+            raise ToolError("知识库未初始化：请先运行 python -m smallagent index")
         context = retriever.retrieve_as_context(query)
         if not context:
             return f"没有检索到与「{query}」相关的内容"
@@ -157,20 +176,20 @@ def create_default_registry(
     registry.register(
         "read_file",
         read_file,
-        "读取沙箱目录内的文本文件",
-        _schema(path="相对路径或允许目录下的绝对路径"),
+        "读取只读目录或可写目录内的文本文件",
+        _schema(path="相对项目根目录的路径，例如 workspace/a.md"),
     )
     registry.register(
         "write_file",
         write_file,
-        "把文本写入沙箱目录（自动建父目录）",
-        _schema(path="目标路径", content="要写入的内容"),
+        "把文本写入可写目录（自动建父目录）",
+        _schema(path="相对项目根目录的路径", content="要写入的正文"),
     )
     registry.register(
         "list_dir",
         list_dir,
-        "列出沙箱目录下的条目",
-        _schema(path="目录路径，默认当前允许目录"),
+        "列出目录下的条目",
+        _schema(path="相对项目根目录的路径"),
     )
     registry.register(
         "search_knowledge",

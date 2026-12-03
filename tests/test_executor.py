@@ -49,6 +49,26 @@ def test_tool_failure_is_reported_not_raised():
     assert "division by zero" in result["error"]
 
 
+def test_previous_placeholder_is_substituted():
+    """参数里的 {{previous}} 会被上一个子任务的结果替换。"""
+    registry = ToolRegistry()
+    registry.register("echo", lambda text: f"回显:{text}", "回显输入")
+    executor = make_executor([], registry)
+
+    result = executor.execute(
+        {
+            "id": "s2",
+            "description": "把上一步结果写进去",
+            "tool": "echo",
+            "parameters": {"text": "{{previous}}"},
+        },
+        previous_result="上一步的产出",
+    )
+
+    assert result["success"] is True
+    assert result["result"] == "回显:上一步的产出"
+
+
 def test_retry_until_success():
     executor = make_executor([LLMError("第一次失败"), LLMError("第二次失败"), "第三次成功"])
 

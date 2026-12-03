@@ -14,6 +14,7 @@ from typing import Any, Dict, List, Optional
 
 from ..core.context import ContextManager
 from ..logging import get_logger
+from ..prompting import render
 
 logger = get_logger(__name__)
 
@@ -58,14 +59,48 @@ class TaskDecomposer:
             return dict(DEFAULT_PROMPT)
         return {**DEFAULT_PROMPT, **{k: v for k, v in data.items() if isinstance(v, str)}}
 
+    @staticmethod
+    def format_tools(tools: Optional[List[Any]]) -> str:
+        """把工具清单渲染成 prompt 里能读的签名，例如：
+
+        - write_file(path, content)：把文本写入沙箱目录
+
+        参数名后面带 ``?`` 表示可选。不给出参数名，模型就会照着示例
+        填一个空的 ``parameters: {}``，工具调用必然失败。
+        """
+        if not tools:
+            return "（无）"
+        lines: List[str] = []
+        for tool in tools:
+            if isinstance(tool, str):
+                lines.append(f"- {tool}")
+                continue
+            schema = tool.get("parameters_schema") or {}
+            properties = list((schema.get("properties") or {}).keys())
+            required = set(schema.get("required") or [])
+            params = (
+                ", ".join(f"{name}{'' if name in required else '?'}" for name in properties)
+                or "无参数"
+            )
+            lines.append(f"- {tool.get('name', '?')}({params})：{tool.get('description', '')}")
+        return "\n".join(lines)
+
     def build_messages(
-        self, task: str, context: ContextManager, max_subtasks: Optional[int] = None
+        self,
+        task: str,
+        context: ContextManager,
+        max_subtasks: Optional[int] = None,
+        tools: Optional[List[Any]] = None,
     ) -> List[Dict[str, str]]:
         limit = max_subtasks or self.max_subtasks
         context_str = context.get_context_string() if context else ""
-        system = self.prompt["system"].format(max_subtasks=limit)
-        user = self.prompt["user"].format(
-            task=task, context=context_str, max_subtasks=limit
+        system = render(
+            self.prompt["system"],
+            max_subtasks=limit,
+            tools=self.format_tools(tools),
+        )
+        user = render(
+            self.prompt["user"], task=task, context=context_str, max_subtasks=limit
         )
         return [
             {"role": "system", "content": system},
@@ -77,9 +112,10 @@ class TaskDecomposer:
         task: str,
         context: Optional[ContextManager] = None,
         max_subtasks: Optional[int] = None,
+        tools: Optional[List[Any]] = None,
     ) -> Dict[str, Any]:
         """返回任务计划。失败时返回 ``degraded=True`` 的单任务计划。"""
-        messages = self.build_messages(task, context, max_subtasks)
+        messages = self.build_messages(task, context, max_subtasks, tools)
         try:
             response = self.llm_client.chat(
                 messages, temperature=0.7, max_tokens=4096

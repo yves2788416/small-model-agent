@@ -1,4 +1,4 @@
-"""工具层：文件沙箱是这里最重要的测试。"""
+﻿"""工具层：文件沙箱是这里最重要的测试。"""
 
 from __future__ import annotations
 
@@ -32,13 +32,13 @@ def test_blocks_absolute_path_outside_sandbox(registry: ToolRegistry, tmp_path: 
 
 
 def test_write_then_read_inside_sandbox(registry: ToolRegistry) -> None:
-    registry.call("write_file", path="notes/day1.txt", content="hello")
-    assert registry.call("read_file", path="notes/day1.txt") == "hello"
+    registry.call("write_file", path="workspace/notes/day1.txt", content="hello")
+    assert registry.call("read_file", path="workspace/notes/day1.txt") == "hello"
 
 
 def test_list_dir(registry: ToolRegistry) -> None:
-    registry.call("write_file", path="a.txt", content="x")
-    listing = registry.call("list_dir", path=".")
+    registry.call("write_file", path="workspace/a.txt", content="x")
+    listing = registry.call("list_dir", path="workspace")
     assert "a.txt" in listing
 
 
@@ -56,7 +56,7 @@ def test_unknown_tool_raises(tmp_path: Path) -> None:
 def test_resolve_keeps_child_inside(tmp_path: Path) -> None:
     root = (tmp_path / "workspace").resolve()
     root.mkdir()
-    resolved = resolve_in_sandbox("sub/file.txt", [root])
+    resolved = resolve_in_sandbox("workspace/sub/file.txt", [root], tmp_path)
     assert root in resolved.parents
 
 

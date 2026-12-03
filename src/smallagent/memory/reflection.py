@@ -1,10 +1,11 @@
-﻿"""
+"""
 反思机制 - 从执行结果中学习和改进
 """
 
 import json
 from typing import Any, Dict, List, Optional
 from ..logging import get_logger
+from ..prompting import render
 import yaml
 import os
 
@@ -110,7 +111,9 @@ class ReflectionEngine:
             parts.append("\n子任务执行情况:")
             for sr in subtask_results:
                 status = "✓" if sr.get("success") else "✗"
-                parts.append(f"  {status} {sr.get('task_id')}: {sr.get('result', sr.get('error', ''))[:100]}")
+                # 失败的子任务 result 是 None，直接切片会 TypeError
+                detail = sr.get("result") or sr.get("error") or ""
+                parts.append(f"  {status} {sr.get('task_id')}: {str(detail)[:100]}")
         
         # 添加相关历史经验
         similar = self.long_term.search(task, limit=3)
@@ -124,11 +127,7 @@ class ReflectionEngine:
     def _llm_reflect(self, context: str) -> Dict[str, Any]:
         """使用 LLM 进行反思"""
         system_prompt = self.config["system"]
-        user_prompt = self.config["user"].format(
-            task=context,
-            result="",
-            success=""
-        )
+        user_prompt = render(self.config["user"], task=context, result="", success="")
         
         try:
             response = self.llm_client.chat(
