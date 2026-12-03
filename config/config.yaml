@@ -1,0 +1,84 @@
+# small-model-agent 配置
+# 所有相对路径都相对「项目根目录」解析，和你在哪个目录启动无关。
+
+models:
+  # 规划器：负责把任务拆成子任务
+  planner:
+    provider: ollama
+    model: qwen2.5:7b
+    base_url: http://127.0.0.1:11434
+    temperature: 0.7
+    max_tokens: 4096
+
+  # 执行器：负责具体动作
+  executor:
+    provider: ollama
+    model: qwen2.5:7b
+    base_url: http://127.0.0.1:11434
+    temperature: 0.3
+    max_tokens: 2048
+
+  # 向量化
+  embedding:
+    provider: ollama
+    model: nomic-embed-text
+    base_url: http://127.0.0.1:11434
+
+# 想用云端模型做规划，把 planner 换成下面这样（api_key 走环境变量，不要写进仓库）：
+#   provider: deepseek
+#   model: deepseek-chat
+#   base_url: https://api.deepseek.com/v1
+#   然后 export DEEPSEEK_API_KEY=...
+# 本地没有 GPU 也能跑通，代价是每轮规划多一次网络往返。
+
+prompts:
+  planner: config/prompts/planner.yaml
+  executor: config/prompts/executor.yaml
+  reflection: config/prompts/reflection.yaml
+
+rag:
+  vector_store:
+    type: chroma
+    persist_directory: ./knowledge_base/index
+    collection_name: knowledge_base
+
+  retrieval:
+    k: 5
+    # 余弦相似度下限，低于这个分数视为"没检索到"。
+    # 用 --offline（哈希向量）时 Agent 会自动把这个阈值降为 0，
+    # 因为哈希向量和真实 embedding 的分数不可比。
+    score_threshold: 0.5
+
+  indexer:
+    chunk_size: 500
+    chunk_overlap: 50
+
+memory:
+  short_term:
+    max_turns: 10
+
+  long_term:
+    persist_directory: ./data/memory/long_term
+
+  reflection:
+    enabled: true
+
+planner:
+  max_subtasks: 10
+
+executor:
+  max_retries: 2
+
+tools:
+  file_system:
+    # 沙箱：read_file / write_file / list_dir 只能碰这些目录
+    allowed_paths:
+      - ./workspace
+
+  code_execution:
+    # 还没实现，所以这里是 false —— 不想在配置里假装支持
+    enabled: false
+
+logging:
+  level: INFO
+  file: ./data/logs/agent.log

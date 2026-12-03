@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "small-model-agent"
+version = "0.1.0"
+description = "不训练模型，靠外部架构把 7B 本地模型用出多步任务能力的 Agent"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = [
+    "requests>=2.28",
+    "PyYAML>=6.0",
+]
+
+[project.optional-dependencies]
+# 真正持久化向量用 ChromaDB；不装也能跑，会自动退回内存后端
+chroma = ["chromadb>=0.4.22"]
+dev = ["pytest>=7.4"]
+
+[project.scripts]
+smallagent = "smallagent.cli:main"
+
+[tool.setuptools]
+package-dir = { "" = "src" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning"]
